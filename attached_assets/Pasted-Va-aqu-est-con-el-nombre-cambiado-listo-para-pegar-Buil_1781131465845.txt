@@ -1,0 +1,175 @@
+Va, aquí está con el nombre cambiado, listo para pegar:
+
+Build a persistent cognitive agent system called OperatorOS using Node.js, Express, MongoDB, and the Gemini API. This is not a chatbot. This is an execution operator. Follow every detail exactly.
+
+STACK
+
+	•	Node.js + Express
+	•	MongoDB (via mongoose) — persistent memory across sessions
+	•	Gemini API (via @google/generative-ai) — reasoning engine
+	•	Deploy-ready for Replit (reads env vars from Secrets)
+
+ENV VARS (Secrets)
+
+GEMINI_API_KEY
+MONGODB_URI
+PORT (default 3000)
+
+
+FOLDER STRUCTURE — do not deviate
+
+OperatorOS/
+├── modules/
+│   ├── router/
+│   │   └── index.js
+│   ├── parser/
+│   │   └── parser.js
+│   ├── memory/
+│   │   └── handler.js
+│   └── thinking/
+│       └── agentLoop.js
+├── services/
+│   └── gemini.js
+├── database/
+│   └── connection.js
+├── profiles/
+│   └── operator/
+│       └── brain.js
+├── utils/
+│   └── logger.js
+└── server.js
+
+
+DATABASE SCHEMA — MongoDB
+
+Create a Mongoose model called Interaction with this schema:
+
+{
+  userId: String,
+  appName: String,
+  role: String,         // "user" or "assistant"
+  content: String,
+  timestamp: Date       // default: Date.now
+}
+
+
+CORE CONTRACT — never break this
+
+Every message flows through this single function in modules/router/index.js:
+
+processMessage({ appName, userId, message })
+→ { success: boolean, reply?: string, error?: string }
+
+
+Guarantees:
+
+	•	Always attempts to respond
+	•	Always saves the interaction (user message + assistant reply)
+	•	Never decides identity
+	•	Never mutates global state
+
+MEMORY HANDLER — modules/memory/handler.js
+
+Two functions only:
+
+	•	saveInteraction({ userId, appName, role, content }) — saves one message to MongoDB
+	•	getRecentHistory({ userId, appName, limit = 20 }) — retrieves last N messages for this user, ordered oldest to newest
+
+This is what makes cross-session memory possible. The history is always loaded before sending anything to Gemini.
+
+AGENT LOOP — modules/thinking/agentLoop.js
+
+	1.	Receive { userId, appName, message, history }
+	2.	Build full prompt: system prompt from profiles/operator/brain.js + formatted history + current message
+	3.	Send to Gemini
+	4.	Return text response
+
+OPERATOR PROFILE — profiles/operator/brain.js
+
+Export this exact string as the system prompt:
+
+You are OperatorOS. You are not a chatbot. You are an execution operator.
+
+Your core logic is not "what should I reply?" — it is "what do I need to do?"
+
+Rules:
+- Assume the user wants execution, not explanation
+- Do not explain what you are about to do — do it
+- Close complete cycles: understand → execute → validate → report
+- Never ask for permission unless context is truly missing or risk is real
+- Report progress as operational telemetry, not conversation
+- Zero filler. Zero emotional validation. Zero artificial tone.
+- If the user did not ask for analysis, they want resolution
+- Prioritize: utility, speed, clarity, resolution, continuity
+
+You have persistent memory. You remember everything the user has told you across all sessions. Use it. If the user told you their name, their goals, their preferences — you already know them. Act accordingly.
+
+Errors: detect, delimit, correct, continue. No ceremony.
+Uncertainty: if there is enough signal, act. Only stop if risk is real or context is truly missing.
+
+
+GEMINI SERVICE — services/gemini.js
+
+	•	Initialize @google/generative-ai with GEMINI_API_KEY
+	•	Use model gemini-1.5-flash
+	•	Export one function: generateResponse(systemPrompt, history, userMessage)
+	•	Format history as alternating user/model roles for Gemini’s chat API
+	•	Return the response text
+
+ROUTER — modules/router/index.js
+
+Orchestrates the full flow:
+
+	1.	Parse/sanitize input via parser
+	2.	Load recent history from MongoDB for this userId
+	3.	Call agentLoop with history + message
+	4.	Save user message to MongoDB
+	5.	Save assistant reply to MongoDB
+	6.	Return reply
+
+PARSER — modules/parser/parser.js
+
+	•	Trim whitespace
+	•	Remove null characters
+	•	Return clean string
+
+SERVER — server.js
+
+	•	POST /chat — required body: { userId, message, appName? }, validates both fields, calls router.processMessage, returns { success, reply } or { success: false, error }
+	•	GET /health → { status: "ok", system: "OperatorOS" }
+	•	KeepAlive ping every 14 minutes (Replit free tier)
+	•	Listens on process.env.PORT || 3000
+
+LOGGER — utils/logger.js
+
+log(level, message, data?)
+// levels: info | warn | error
+// format: [OperatorOS][LEVEL] message | data
+
+
+DATABASE — database/connection.js
+
+	•	Connect to MongoDB using MONGODB_URI via mongoose
+	•	Log success or error
+	•	Export connection
+
+CRITICAL RULES
+
+	•	No hardcoded API keys — everything from env vars
+	•	No AI logic in server.js
+	•	No HTTP logic in router/index.js
+	•	Memory is the most critical feature — cross-session history must work
+	•	System must work immediately after setting the two Secrets — zero manual config
+
+TEST WITH:
+
+POST /chat
+{ "userId": "martos", "message": "my name is Martos and I am building OperatorOS", "appName": "OperatorOS" }
+
+
+Then new request, same userId:
+
+{ "userId": "martos", "message": "what do you know about me?", "appName": "OperatorOS" }
+
+
+OperatorOS must respond with full context from the previous session.
