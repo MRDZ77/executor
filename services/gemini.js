@@ -1,4 +1,4 @@
-const { GoogleGenerativeAI } = require('@google/generative-ai');
+const OpenAI = require('openai');
 const { log } = require('../utils/logger');
 
 let client;
@@ -7,39 +7,36 @@ function getClient() {
   if (!client) {
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
-      log('error', 'GEMINI_API_KEY is not set');
+      log('error', 'GEMINI_API_KEY (OpenAI key) is not set');
       throw new Error('GEMINI_API_KEY is not set');
     }
-    client = new GoogleGenerativeAI(apiKey, { apiVersion: 'v1' });
+    client = new OpenAI({ apiKey });
   }
   return client;
 }
 
 async function generateResponse(systemPrompt, history, userMessage) {
-  const genAI = getClient();
-  const model = genAI.getGenerativeModel({
-    model: 'gemini-2.0-flash',
-    systemInstruction: systemPrompt,
+  const openai = getClient();
+
+  const messages = [
+    { role: 'system', content: systemPrompt },
+    ...history.map((entry) => ({
+      role: entry.role === 'assistant' ? 'assistant' : 'user',
+      content: entry.content,
+    })),
+    { role: 'user', content: userMessage },
+  ];
+
+  const completion = await openai.chat.completions.create({
+    model: 'gpt-4o-mini',
+    messages,
   });
 
-  const formattedHistory = history.map((entry) => ({
-    role: entry.role === 'assistant' ? 'model' : 'user',
-    parts: [{ text: entry.content }],
-  }));
-
-  const chat = model.startChat({ history: formattedHistory });
-  const result = await chat.sendMessage(userMessage);
-
-  const candidate = result.response.candidates?.[0];
-  const text = candidate?.content?.parts
-    ?.filter(p => !p.thought)
-    ?.map(p => p.text)
-    ?.join('')
-    ?.trim();
+  const text = completion.choices?.[0]?.message?.content?.trim();
 
   if (!text) {
-    log('error', 'Empty response from Gemini', { finishReason: candidate?.finishReason });
-    throw new Error('Gemini returned an empty response');
+    log('error', 'Empty response from OpenAI', { finishReason: completion.choices?.[0]?.finish_reason });
+    throw new Error('OpenAI returned an empty response');
   }
 
   return text;
